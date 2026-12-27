@@ -1,0 +1,27 @@
+name: CI
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: python -m pip install -e '.[dev]'
+      - run: ruff check .
+      - run: python -m pytest -v
+      - name: Check clean and failing CLI exits
+        run: |
+          python -m pg_audit examples/safe_migrations --format md
+          status=0
+          python -m pg_audit examples/unsafe_migrations --format md || status=$?
+          test "$status" -eq 2
