@@ -1,11 +1,15 @@
+import io
 import json
 import os
 import subprocess
 import sys
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from pg_audit.cli import main
 from pg_audit.rules import RULES, Finding
 from pg_audit.runner import render, scan
 
@@ -16,13 +20,19 @@ GUARDS = "SET lock_timeout = 500; SET statement_timeout = '30s';\n"
 
 
 def run_cli(*args):
-    return subprocess.run(
-        [sys.executable, "-m", "pg_audit", *args],
-        cwd=ROOT,
-        env={**os.environ, "PYTHONPATH": str(ROOT / "src")},
-        capture_output=True,
-        text=True,
-        check=False,
+    stdout = io.StringIO()
+    stderr = io.StringIO()
+    prev_cwd = Path.cwd()
+    try:
+        if prev_cwd != ROOT:
+            os.chdir(ROOT)
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            returncode = main([str(arg) for arg in args])
+    finally:
+        if prev_cwd != ROOT:
+            os.chdir(prev_cwd)
+    return SimpleNamespace(
+        returncode=returncode, stdout=stdout.getvalue(), stderr=stderr.getvalue()
     )
 
 
@@ -170,3 +180,17 @@ def test_no_sql_literals_in_reports(tmp_path):
     file.write_text("CREATE TABLE x (cost real, msg text DEFAULT 'internal sample');")
     for fmt in ["md", "json", "sarif"]:
         assert "internal sample" not in render(scan(file), fmt)
+
+
+def test_cli_subprocess_smoke():
+    result = subprocess.run(
+        [sys.executable, "-m", "pg_audit", SAFE],
+        cwd=ROOT,
+        env={**os.environ, "PYTHONPATH": str(ROOT / "src")},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0
+    assert not result.stderr
+    assert "No findings." in result.stdout

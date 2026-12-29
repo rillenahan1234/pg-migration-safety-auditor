@@ -7,6 +7,7 @@ _WORD = re.compile(r"[^\W\d][\w$]*")
 _DOLLAR = re.compile(r"\$(?:[^\W\d]\w*)?\$")
 _NUMBER = re.compile(r"\d+(?:\.\d+)?")
 _COMMENT = re.compile(r"/\*|\*/")
+_ESC_SINGLE_QUOTE = re.compile(r"\\.|''|'", re.DOTALL)
 _PRAGMAS = {"allow-destructive", "allow-table-rewrite"}
 
 
@@ -21,15 +22,22 @@ class Statement:
 def _quoted_end(sql: str, start: int, line: int, escapes: bool) -> int:
     quote = sql[start]
     i = start + 1
-    while i < len(sql):
-        if escapes and sql[i] == "\\":
-            i += 2
-        elif sql[i] != quote:
-            i += 1
-        elif sql.startswith(quote * 2, i):
-            i += 2
-        else:
-            return i + 1
+    if not escapes:
+        while True:
+            pos = sql.find(quote, i)
+            if pos == -1:
+                raise ValueError(f"line {line}: unterminated quoted value")
+            if not sql.startswith(quote, pos + 1):
+                return pos + 1
+            i = pos + 2
+    pattern = (
+        _ESC_SINGLE_QUOTE
+        if quote == "'"
+        else re.compile(rf"\\.|{quote}{quote}|{quote}", re.DOTALL)
+    )
+    for match in pattern.finditer(sql, i):
+        if match[0] == quote:
+            return match.end()
     raise ValueError(f"line {line}: unterminated quoted value")
 
 
